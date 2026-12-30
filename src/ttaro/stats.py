@@ -35,7 +35,7 @@ def _alpha(u: Counter) -> float | None:
 
 
 def _ac1(u: Counter, labels: int) -> float | None:
-    """Gwet's AC1."""
+    """Gwet's AC1. Units rated once are left out, also from the label shares. The desk only passes complete items."""
     n = sum(u.values())
     if not n or labels < 2:
         return None
@@ -87,8 +87,9 @@ def summary(units, labels: int, reps: int = 1000, seed: int = 1) -> dict:
                 draws[k].append(v)
     for k, d in draws.items():
         # When many resamples hold a single label, an interval from the rest would be misleading.
-        if out[k]["value"] is not None and len(d) >= 0.95 * reps:
-            d.sort()
+        d.sort()
+        # The same goes for resamples that are all equal, as when every item agrees: 5 of 5 is not certainty.
+        if out[k]["value"] is not None and len(d) >= 0.95 * reps and d[0] < d[-1]:
             out[k]["low"], out[k]["high"] = d[int(0.025 * len(d))], d[min(len(d) - 1, int(0.975 * len(d)))]
     return out
 

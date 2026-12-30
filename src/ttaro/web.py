@@ -10,7 +10,7 @@ from .desk import Desk, DeskError
 
 PAGE = """<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ttaro</title>
 <style>:root{color-scheme:light dark}body{font:17px/1.6 system-ui,sans-serif;max-width:720px;margin:0 auto;padding:24px 20px 60px}
-header{display:flex;justify-content:space-between;opacity:.7;font-size:14px}h1{font-size:18px;margin:18px 0}dt{font-size:13px;opacity:.65;margin-top:14px}dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+header{display:flex;justify-content:space-between;opacity:.7;font-size:14px}h1{font-size:18px;margin:18px 0;white-space:pre-wrap;overflow-wrap:anywhere}dt{font-size:13px;opacity:.65;margin-top:14px}dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .r{border-left:3px solid #8886;padding-left:12px;margin:12px 0}textarea{width:100%;box-sizing:border-box;font:inherit;padding:8px;margin:20px 0 12px;border-radius:6px;border:1px solid #8888}
 button{font:inherit;padding:10px 16px;margin:0 8px 8px 0;border-radius:6px;border:1px solid #8888;cursor:pointer}button:focus-visible,textarea:focus-visible{outline:2px solid #2a78d6}#e{color:#d03b3b}kbd{opacity:.6;font-size:13px;margin-right:6px}</style>
 <header><span id="who"></span><span id="n"></span></header><main id="m" aria-live="polite"></main><p id="e" role="alert"></p>
@@ -58,7 +58,10 @@ def serve(desk: Desk, name: str, judge: bool = False, port: int = 0) -> tuple[Th
             if p == "":
                 self._send(PAGE, kind="text/html")
             elif p == "/next":
-                self._send(json.dumps({"name": name, "judge": judge, "item": desk.next_dispute(name) if judge else desk.next(name)}))
+                try:
+                    self._send(json.dumps({"name": name, "judge": judge, "item": desk.next_dispute(name) if judge else desk.next(name)}))
+                except DeskError as e:
+                    self._send(json.dumps({"error": str(e)}), 409)
             elif p is not None:
                 self._send('{"error": "Not found."}', 404)
 

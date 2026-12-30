@@ -315,3 +315,118 @@ def test_mcp(tmp_path):
 
     asyncio.run(go())
     assert d.status()["settled"] == 1
+
+
+# Wrong results found after 0.1.0
+
+
+def test_no_interval_when_every_item_agrees(tmp_path):
+    d = desk(tmp_path)
+    for n in ("a", "b"):
+        work(d, n, lambda i: "include" if i < "4" else "exclude")
+    a = d.report()["agreement"]
+    assert [(a[k]["value"], a[k]["low"], a[k]["high"]) for k in ("agreement", "alpha", "ac1")] == [(1, None, None)] * 3
+    shown = text(d.report())
+    assert "raw agreement         1.00\n" in shown and "No interval" in shown
+
+
+def test_one_person_is_one_rater(tmp_path):
+    d = desk(tmp_path)
+    work(d, "Kim", "include")
+    with pytest.raises(DeskError, match="Kim is already a rater"):
+        d.join("kim")
+    assert d.join(" Kim ") == "Kim"
+    work(d, "lee", "exclude")
+    assert d.next_dispute("kim") is None and d.next_dispute("KIM ") is None and d.next_dispute("cho")["left"] == 6
+    with pytest.raises(DeskError, match="someone else"):
+        d.settle("kim", "1", "include", "I was right")
+
+
+def test_init_refuses_what_would_mislead_raters(tmp_path, capsys):
+    (tmp_path / "in.csv").write_text("title,known\nA,\nB,include\n", encoding="utf-8")
+    init = ["--dir", str(tmp_path), "init", str(tmp_path / "in.csv"), "--labels", "include,exclude"]
+    assert main([*init, "--answers", "knwon"]) == 1
+    assert "No item has a known answer in 'knwon'" in capsys.readouterr().err
+    assert main([*init, "--question", "no such criteria.txt"]) == 1
+    assert "There is no file no such criteria.txt" in capsys.readouterr().err
+    q = tmp_path / "q.txt"
+    q.write_text("Is it?", encoding="utf-8-sig")
+    assert main([*init, "--answers", "known", "--question", str(q)]) == 0
+    assert Desk(tmp_path).setup["question"] == "Is it?"
+
+
+def test_long_question_is_not_a_path(tmp_path):
+    (tmp_path / "in.csv").write_text("title\nA\n", encoding="utf-8")
+    q = "\uac00" * 290
+    assert main(["--dir", str(tmp_path), "init", str(tmp_path / "in.csv"), "--labels", "a,b", "--question", q]) == 0
+    assert Desk(tmp_path).setup["question"] == q
+
+
+def test_numbers_survive_the_csv_export(tmp_path):
+    d = Desk.create(tmp_path, [{"t": "-0.5", "u": "-1+cmd"}], ["-1", "0", "+1"])
+    for n in ("a", "b"):
+        work(d, n, "-1")
+    assert main(["--dir", str(tmp_path), "export", str(tmp_path / "o.csv")]) == 0
+    row = (tmp_path / "o.csv").read_text(encoding="utf-8-sig").splitlines()[1]
+    assert row == "1,-1,agreement,,-1,-1,note by a,note by b,-0.5,'-1+cmd"
+
+
+def test_awkward_files(tmp_path):
+    def read(name, content, **k):
+        (tmp_path / name).write_text(content, **{"encoding": "utf-8"} | k)
+        return reader.read(tmp_path / name)
+
+    assert read("a.csv", "t,x\nA\u2028b,1\n,\n,\nC,2\n") == [{"t": "A\u2028b", "x": "1"}, {"t": "C", "x": "2"}]
+    assert read("a.jsonl", '{"t": "a\u2028b"}\n') == [{"t": "a\u2028b"}]
+    assert read("a.ris", "TY  - JOUR\nTI  - One\nTY  - JOUR\nTI  - Two\nER  - \n") == [{"title": "One"}, {"title": "Two"}]
+    assert len(read("long.csv", "t\n" + "x" * 200_000 + "\n")[0]["t"]) == 200_000
+    for name, content, k, words in [("b.csv", "t,note,note\nA,1,2\n", {}, "more than one column called note"), ("k.csv", "\uc81c\ubaa9\nA\n", {"encoding": "cp949"}, "not UTF-8"),
+                                    ("b.jsonl", '{"t": 1}\n{"t": \n', {}, "line 2")]:
+        with pytest.raises(ValueError, match=words):
+            read(name, content, **k)
+
+
+def test_failed_setup_leaves_no_desk(tmp_path):
+    with pytest.raises(DeskError, match="Item 2 has a broken character"):
+        desk(tmp_path, [{"t": "fine"}, {"t": "half \ud83d"}])
+    with pytest.raises(UnicodeEncodeError):
+        Desk.create(tmp_path, ITEMS, ["a", "b"], question="half \ud83d")
+    assert [p.name for p in (tmp_path / ".ttaro").iterdir()] == [".gitignore"]
+    desk(tmp_path)
+    assert Desk(tmp_path).status()["items"] == 6
+
+
+def test_long_notes_are_refused_not_cut(tmp_path):
+    d = desk(tmp_path, ITEMS[:1])
+    d.join("a")
+    d.next("a")
+    with pytest.raises(DeskError, match="2,001"):
+        d.rate("a", "1", "include", "x" * 2001)
+    d.rate("a", "1", "include", "x" * 2000)
+    work(d, "b", "exclude")
+    assert {len(r["note"]) for r in d.next_dispute("c")["ratings"]} == {len("note by b"), 2000}
+    with pytest.raises(DeskError, match="2,001"):
+        d.settle("c", "1", "include", "x" * 2001)
+
+
+def test_page_answers_when_the_desk_refuses(tmp_path):
+    s, url = serve(desk(tmp_path), "nobody")
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    try:
+        with pytest.raises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(url + "next", timeout=5)
+        assert e.value.code == 409 and "has not joined" in json.load(e.value)["error"]
+    finally:
+        s.shutdown()
+        s.server_close()
+
+
+def test_an_agent_needs_a_family(tmp_path):
+    pytest.importorskip("mcp")
+    from ttaro.mcp_server import build
+
+    desk(tmp_path)
+    with pytest.raises(DeskError, match="model family"):
+        build(tmp_path, "scout", " ")
+    build(tmp_path, "scout ", "gpt")
+    assert Desk(tmp_path).status()["raters"] == [{"name": "scout", "is": "gpt", "ratings": 0}]

@@ -7,6 +7,7 @@ import json
 import secrets
 import sqlite3
 import time
+import unicodedata
 from collections import Counter
 from contextlib import contextmanager
 from itertools import combinations
@@ -20,6 +21,18 @@ HOLD = 1800  # seconds an item stays reserved for the rater who was given it
 
 class DeskError(RuntimeError):
     """The desk refused. The message says why."""
+
+
+def _key(name: str) -> str:
+    """Kim, kim and " kim" are taken for one rater."""
+    return " ".join(unicodedata.normalize("NFKC", name).casefold().split())
+
+
+def _note(text: str) -> str:
+    text = " ".join((text or "").split())
+    if len(text) > 2000:
+        raise DeskError(f"Keep the text under 2,000 characters. This one has {len(text):,}.")
+    return text
 
 
 class Desk:
@@ -57,14 +70,23 @@ class Desk:
             if not {k for k in d if k != id_field}:
                 raise DeskError(f"Item {n} has nothing to rate.")
             seen.add(key)
-            rows.append((key, json.dumps(d, ensure_ascii=False), answer))
+            data = json.dumps(d, ensure_ascii=False)
+            try:
+                data.encode()
+            except UnicodeEncodeError:
+                raise DeskError(f"Item {n} has a broken character, such as half of an emoji. Remove it and try again.") from None
+            rows.append((key, data, answer))
+        if answer_field and not any(a is not None for _, _, a in rows):
+            raise DeskError(f"No item has a known answer in {answer_field!r}. Check the name of the field.")
         if all(a is not None for _, _, a in rows):
             raise DeskError("Every item has a known answer, so there is nothing left to rate.")
         (root / FOLDER).mkdir(exist_ok=True)
         (root / FOLDER / ".gitignore").write_text("*\n", encoding="utf-8")
         setup = {"labels": labels, "question": question.strip(), "raters": raters, "mixed": mixed, "seed": secrets.token_hex(8), "id_field": id_field}
-        db = sqlite3.connect(root / FOLDER / "desk.db")
-        with db:
+        # Built under another name, so that a failure does not leave half a desk.
+        new = root / FOLDER / f"new-{secrets.token_hex(4)}.db"
+        db = sqlite3.connect(new)
+        try:
             db.executescript(
                 """create table item(id text primary key, n integer, data text, answer text, final text, by text, reason text);
                    create table rater(name text primary key, family text);
@@ -74,7 +96,15 @@ class Desk:
             )
             db.executemany("insert into item(id, n, data, answer) values (?,?,?,?)", [(k, n, d, a) for n, (k, d, a) in enumerate(rows)])
             db.execute("insert into setup values (?)", (json.dumps(setup, ensure_ascii=False),))
-        db.close()
+            db.commit()
+            db.close()
+            if (root / FOLDER / "desk.db").exists():
+                raise DeskError(f"There is already a desk in {root}.")
+            new.rename(root / FOLDER / "desk.db")
+        except BaseException:
+            db.close()
+            new.unlink(missing_ok=True)
+            raise
         return cls(root)
 
     @contextmanager
@@ -97,7 +127,7 @@ class Desk:
     # Rating
 
     def join(self, name: str, family: str = "") -> str:
-        """``family`` is the model family of an agent. Leave it empty for a person."""
+        """``family`` is the model family of an agent. Leave it empty for a person. Returns the name to use from here on."""
         name, family = name.strip(), family.strip().lower()
         if not 1 <= len(name) <= 60 or not name.isprintable():
             raise DeskError("A rater needs a name of 1 to 60 characters.")
@@ -105,6 +135,8 @@ class Desk:
             r = db.execute("select family from rater where name = ?", (name,)).fetchone()
             if r and r["family"] != family:
                 raise DeskError(f"{name} is already a rater, as {r['family'] or 'a person'}. Use another name.")
+            if not r and (twin := next((x["name"] for x in db.execute("select name from rater") if _key(x["name"]) == _key(name)), None)):
+                raise DeskError(f"{twin} is already a rater. Type the name exactly like that, or use a clearly different one.")
             db.execute("insert or ignore into rater values (?,?)", (name, family))
         return name
 
@@ -154,6 +186,7 @@ class Desk:
         """Give or change your own label. It can be changed until the item has all its ratings."""
         if label not in self.labels:
             raise DeskError(f"The label must be one of: {', '.join(self.labels)}.")
+        note = _note(note)
         with self._db(True) as db:
             me = self._rater(db, rater)
             i = db.execute("select * from item where id = ?", (str(item),)).fetchone()
@@ -166,8 +199,8 @@ class Desk:
             if not before:
                 held = db.execute("select 1 from hold where item = ? and rater = ? and until >= ?", (i["id"], rater, time.time())).fetchone()
                 if not held:
-                    raise DeskError("This item is not reserved for you, or the 30 minutes are over. Ask for the next item.")
-            db.execute("insert or replace into rating values (?,?,?,?,?)", (i["id"], me["name"], label, " ".join((note or "").split())[:2000], time.time()))
+                    raise DeskError("This item is not reserved for you, or the 30 minutes are over. Ask for the next item, or reload the page.")
+            db.execute("insert or replace into rating values (?,?,?,?,?)", (i["id"], me["name"], label, note, time.time()))
             db.execute("delete from hold where item = ? and rater = ?", (i["id"], rater))
             if i["answer"] is None:
                 labels = [r["label"] for r in db.execute("select label from rating where item = ?", (i["id"],))]
@@ -179,9 +212,10 @@ class Desk:
     def next_dispute(self, judge: str) -> dict | None:
         """An item whose raters disagree and that the judge did not rate. Names are left out."""
         with self._db() as db:
+            names = [r["name"] for r in db.execute("select name from rater") if _key(r["name"]) == _key(judge)]
             rows = db.execute(
-                """select i.* from item i where i.final is null and i.answer is null
-                   and (select count(*) from rating where item = i.id) >= ? and not exists (select 1 from rating where item = i.id and rater = ?) order by i.n""", (self.k, judge)).fetchall()
+                f"""select i.* from item i where i.final is null and i.answer is null
+                   and (select count(*) from rating where item = i.id) >= ? and not exists (select 1 from rating where item = i.id and rater in ({",".join("?" * len(names))})) order by i.n""", (self.k, *names)).fetchall()
             if not rows:
                 return None
             i = rows[0]
@@ -196,16 +230,17 @@ class Desk:
             raise DeskError("Say who decides.")
         if label not in self.labels:
             raise DeskError(f"The label must be one of: {', '.join(self.labels)}.")
-        if len((reason or "").strip()) < 3:
+        reason = _note(reason)
+        if len(reason) < 3:
             raise DeskError("Give a reason for the decision.")
         with self._db(True) as db:
             i = db.execute("select * from item where id = ?", (str(item),)).fetchone()
             who = [r["rater"] for r in db.execute("select rater from rating where item = ?", (str(item),))]
             if i is None or i["final"] is not None or i["answer"] is not None or len(who) < self.k:
                 raise DeskError(f"Item {item} is not waiting for a decision.")
-            if judge in who:
+            if _key(judge) in {_key(w) for w in who}:
                 raise DeskError(f"{judge} rated this item, so someone else has to decide.")
-            db.execute("update item set final = ?, by = ?, reason = ? where id = ?", (label, judge, " ".join(reason.split())[:2000], i["id"]))
+            db.execute("update item set final = ?, by = ?, reason = ? where id = ?", (label, judge, reason, i["id"]))
 
     # Results
 

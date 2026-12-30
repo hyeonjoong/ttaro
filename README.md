@@ -22,6 +22,8 @@ Make a desk from a CSV, TSV, JSONL or RIS file:
 ttaro init papers.ris --labels include,exclude --question criteria.txt
 ```
 
+`criteria.txt` is a text file of yours that says what raters should decide. A question typed in its place works too.
+
 Take a seat yourself. This opens a page on your computer where keys 1 to 9 give the labels:
 
 ```bash
@@ -34,7 +36,7 @@ Give an agent the other seat. Its name and model family are set here by you, not
 claude mcp add ttaro -- ttaro --dir /path/to/desk serve --as scout --family claude
 ```
 
-Then ask it to rate everything on the desk. When both are done, a third person settles what is left, and you export:
+If ttaro is in a virtual environment, give the full path of the `ttaro` command after the two hyphens. Then ask the agent to rate everything on the desk. When both are done, a third person settles what is left, and you export:
 
 ```bash
 ttaro settle --as lee
@@ -55,7 +57,7 @@ ttaro export final.csv
 
 ## The report
 
-From a run with 16 invented study summaries, included in [examples](https://github.com/hyeonjoong/ttaro/tree/main/examples), rated by two Claude Haiku agents and one Claude Sonnet agent in separate seats:
+`ttaro report` shows it at any time. From a run with 16 invented study summaries, included in [examples](https://github.com/hyeonjoong/ttaro/tree/main/examples), rated by two Claude Haiku agents and one Claude Sonnet agent in separate seats:
 
 ```text
 14 of 14 items have all 3 ratings. 1 wait for a decision, 13 are settled.
@@ -73,7 +75,7 @@ Pairs
 
 The one disagreement was a pooled review of randomized trials, which the criteria did not cover. That is a useful result: the criteria need a sentence about reviews. The high agreement is not evidence that the labels are right. The items were easy and all three raters were one model family, which the report also warns about.
 
-Agreement is computed before settling. Alpha and AC1 are both shown because alpha can be low when one label is much more common. Intervals come from resampling items 1,000 times. The formulas are tested against a published example and hand-worked tables.
+Agreement is computed before settling. Alpha and AC1 are both shown because alpha can be low when one label is much more common. Intervals come from resampling items 1,000 times. When every item agrees there is no interval, because resampling then says nothing about the uncertainty. The formulas are tested against a published example and hand-worked tables.
 
 ## Limits
 

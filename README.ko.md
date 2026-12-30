@@ -12,11 +12,13 @@
 pip install "ttaro[mcp] @ git+https://github.com/hyeonjoong/ttaro"
 ```
 
-CSV, TSV, JSONL, RIS 파일로 책상을 만듭니다.
+CSV, TSV, JSONL, RIS 파일로 책상을 만듭니다. 책상은 평가할 항목과 답을 모아 두는 폴더입니다.
 
 ```bash
 ttaro init papers.ris --labels include,exclude --question criteria.txt
 ```
+
+`criteria.txt`는 무엇을 판단할지 적어 둔 텍스트 파일입니다. 파일 대신 질문을 바로 적어도 됩니다.
 
 사람은 브라우저 화면에서 평가합니다. 숫자 키로 라벨을 줄 수 있습니다.
 
@@ -29,6 +31,8 @@ ttaro rate --as kim
 ```bash
 claude mcp add ttaro -- ttaro --dir /책상/폴더 serve --as scout --family claude
 ```
+
+가상 환경에 설치했다면 하이픈 두 개 뒤에 `ttaro` 명령의 전체 경로를 적으세요. 그다음 에이전트에게 책상의 항목을 모두 평가하라고 하면 됩니다.
 
 둘이 끝나면 평가하지 않은 사람이 불일치를 정하고, 결과를 내보냅니다.
 
@@ -46,10 +50,10 @@ ttaro export final.csv
 - 평가한 사람은 그 항목의 불일치를 정할 수 없습니다. 정하는 사람에게 이름은 보이지 않습니다.
 - `--mixed`를 쓰면 같은 모델 계열의 에이전트 둘이 한 항목을 맡지 않습니다. 사람을 한 명 넣는 것이 더 낫습니다.
 - `--answers`로 정답을 아는 항목을 섞으면 평가자별 정답 수를 보여 줍니다.
-- `ttaro report`는 일치율, Krippendorff alpha, Gwet AC1, 쌍별 Cohen kappa를 95% 구간과 함께 보여 줍니다. 구간은 앞의 세 값에만 붙습니다.
+- `ttaro report`는 일치율, Krippendorff alpha, Gwet AC1, 쌍별 Cohen kappa를 95% 구간과 함께 보여 줍니다. 구간은 앞의 세 값에만 붙고, 모든 항목이 일치하면 구간을 내지 않습니다.
 
 ## 한계
-- 답은 암호화되어 있지 않습니다. 파일을 읽을 수 있는 에이전트에게는 책상 폴더를 작업 폴더 밖에 두세요.
+- 답은 암호화되어 있지 않습니다. 파일을 읽을 수 있는 에이전트는 답을 열어 볼 수 있으니, 책상 폴더를 에이전트의 작업 폴더 밖에 두세요.
 - 독립성을 지키려면 자리마다 세션도 따로 써야 합니다.
 - 순서가 있는 점수에 맞는 가중 통계는 없습니다.
 - 한 컴퓨터에서 쓰는 도구입니다.

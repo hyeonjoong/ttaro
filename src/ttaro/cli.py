@@ -3,6 +3,9 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
+import re
+import sqlite3
 import sys
 import webbrowser
 from pathlib import Path
@@ -48,13 +51,19 @@ def main(argv=None) -> int:
         sys.stdout.reconfigure(errors="replace")
     try:
         return go(a)
-    except (DeskError, OSError, ValueError) as e:
+    except (DeskError, OSError, ValueError, csv.Error, sqlite3.Error) as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
 
 
 def _n(x) -> str:
     return "not defined" if x is None else f"{x:.2f}"
+
+
+def _cell(c):
+    """A spreadsheet would run a cell that starts like a formula. Numbers such as -1 stay as they are."""
+    risky = isinstance(c, str) and c[:1] in "=+-@" and c[1:2] and not re.fullmatch(r"[+-]\d[\d.,]*%?", c)
+    return "'" + c if risky else c
 
 
 def text(r: dict) -> str:
@@ -65,6 +74,8 @@ def text(r: dict) -> str:
         for k, name in (("agreement", "raw agreement"), ("alpha", "Krippendorff's alpha"), ("ac1", "Gwet's AC1")):
             v = s[k]
             out.append(f"  {name:<22}{_n(v['value'])}" + (f"  ({v['low']:.2f} to {v['high']:.2f})" if v["low"] is not None else ""))
+        if s["agreement"]["low"] is None:
+            out.append("  No interval: it needs items that differ in how far raters agree. With few items, the true value can be quite different.")
         if s["alpha"]["value"] is None:
             out.append("  Alpha needs at least two labels in use.")
         elif s["ac1"]["value"] - s["alpha"]["value"] > 0.2:
@@ -89,8 +100,10 @@ def text(r: dict) -> str:
 def go(a) -> int:
     if a.cmd == "init":
         q = a.question
-        if q and len(q) < 300 and "\n" not in q and Path(q).is_file():
-            q = Path(q).read_text(encoding="utf-8")
+        if os.path.isfile(q):  # unlike Path.is_file, never fails on a long question
+            q = items.load(q)
+        elif q.strip().lower().endswith((".txt", ".md")):
+            raise DeskError(f"There is no file {q}. Give the criteria as text, or a path to a text file.")
         d = Desk.create(a.dir, items.read(a.items), a.labels.split(","), q, a.raters, a.id, a.answers, a.mixed)
         s = d.status()
         print(f"The desk is in {d.root / FOLDER}: {s['items']} items, {a.raters} ratings each" + (f", plus {s['check_items']} check items for everyone." if s["check_items"] else "."))
@@ -104,9 +117,8 @@ def go(a) -> int:
     if a.cmd in ("rate", "settle"):
         from .web import serve
 
-        if a.cmd == "rate":
-            d.join(a.name)
-        s, url = serve(d, a.name, a.cmd == "settle")
+        name = d.join(a.name) if a.cmd == "rate" else a.name.strip()
+        s, url = serve(d, name, a.cmd == "settle")
         print(f"Open {url}\nPress Ctrl+C to stop. Everything is saved as you go.", flush=True)
         if not a.no_browser:
             webbrowser.open(url)
@@ -138,8 +150,7 @@ def go(a) -> int:
                 w.writerow(["item", "final", "decided_by", "reason", *(f"rating: {n}" for n in names), *(f"note: {n}" for n in names), *(f"content: {k}" for k in fields)])
                 for r in rows:
                     line = [r["item"], r["final"], r["decided_by"], r["reason"], *(r["ratings"].get(n, "") for n in names), *(r["notes"].get(n, "") for n in names), *(r["content"].get(k, "") for k in fields)]
-                    # A spreadsheet would run a cell that starts like a formula.
-                    w.writerow(["'" + c if isinstance(c, str) and c[:1] in "=+-@" and c[1:2] else c for c in line])
+                    w.writerow([_cell(c) for c in line])
         else:
             raise DeskError("Export to a .csv or .jsonl file.")
         print(f"Wrote {len(rows)} items to {a.file}.")

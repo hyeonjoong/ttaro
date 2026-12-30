@@ -46,7 +46,9 @@ def build(start, name: str, family: str, judge: bool = False):
 
         return app
 
-    desk.join(name, family)
+    if not family.strip():
+        raise DeskError("Give the model family of this agent, such as claude or gpt.")
+    name = desk.join(name, family)
 
     @app.tool()
     def next_item() -> dict[str, Any]:
