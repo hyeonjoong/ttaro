@@ -1,0 +1,1 @@
+Include a record if it reports results of a study in which people were randomly assigned, alone or in groups, to music or to something else, and sleep was measured. Exclude everything else.

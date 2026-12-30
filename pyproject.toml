@@ -1,0 +1,39 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ttaro"
+version = "0.1.0"
+description = "Independent double rating by people and AI agents, with sealed answers, adjudication and agreement statistics."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Hyeon-Joong Kim" }]
+requires-python = ">=3.11"
+dependencies = []
+keywords = ["agents", "mcp", "annotation", "inter-rater-reliability", "krippendorff-alpha", "systematic-review"]
+classifiers = ["Intended Audience :: Developers", "Programming Language :: Python :: 3", "Topic :: Software Development"]
+
+[project.optional-dependencies]
+mcp = ["mcp>=2.4,<3"]
+test = ["ttaro[mcp]", "pytest>=8", "pytest-xdist>=3"]
+
+[project.scripts]
+ttaro = "ttaro.cli:main"
+
+[project.urls]
+Source = "https://github.com/hyeonjoong/ttaro"
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "tests", "docs", "examples", "README.md", "README.ko.md", "CHANGELOG.md", "LICENSE"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 240
+lint.select = ["E", "F", "I", "B", "UP", "W"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/ttaro/web.py" = ["E501"]
